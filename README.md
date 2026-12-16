@@ -29,7 +29,24 @@ make all
 
 ## Use from a CEdev program
 
-Add this repository to your project, make `include/` visible to the compiler, and compile `ez80/pybridge.c` alongside your application. Compile `ez80/pybridge_flash.c` as well if you need the firmware updater. The client uses CEdev's TI OS and compression headers.
+You can either link dynamically against the shared CE `LibLoad` library AppVar (`PYBRIDGE.8xv`, recommended so multiple apps share one archived copy) or compile `ez80/pybridge.c` (`+ ez80/pybridge_flash.c`) statically into your program.
+
+To build the shared `LibLoad` AppVar and link descriptor (`dist/PYBRIDGE.8xv` and `dist/libload/pybridge.lib`):
+
+```sh
+make ez80-lib
+```
+
+Link against `pybridge.lib` in your CEdev `Makefile` (keeping the exact same `#include "pybridge.h"` / `#include "pybridge_flash.h"` headers):
+
+```makefile
+CFLAGS = -Wall -Wextra -Oz -Ipath/to/pybridge84/include
+EXTRA_LIBLOAD_LIBS = $(abspath path/to/pybridge84/ez80/libload/pybridge.lib)
+```
+
+Transfer `dist/PYBRIDGE.8xv` (alongside `LibLoad.8xv`) to the calculator, or run `make install-cedev` to copy `pybridge.lib` and the headers into `$(CEDEV)`.
+
+If you prefer static compilation instead, make `include/` visible to the compiler and add `ez80/pybridge.c` (and `ez80/pybridge_flash.c` if you need the firmware updater) to `EXTRA_C_SOURCES`.
 
 This example assumes compatible `basic_comm` firmware is already installed.
 

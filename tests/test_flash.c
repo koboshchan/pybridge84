@@ -154,12 +154,19 @@ int main(void) {
  /* 4. Bad MBR aborts safely and powers off */
  sim_mode = MODE_STOCK; sim_flashed_blocks = 0; sim_fail_mbr = true;
  assert(pyb_ensure_firmware(&spec, NULL, scratch, diag, sizeof(diag)) == PYB_FLASH_ERR_MBR);
+ assert(strcmp(diag, "mbr 0000") == 0);
  assert(!sim_powered && sim_flashed_blocks == 0);
 
  /* 5. Write error aborts safely and powers off */
  sim_mode = MODE_STOCK; sim_flashed_blocks = 0; sim_fail_mbr = false; sim_fail_write = true;
  assert(pyb_ensure_firmware(&spec, NULL, scratch, diag, sizeof(diag)) == PYB_FLASH_ERR_WRITE);
+ assert(strcmp(diag, "write blk 0/2") == 0);
  assert(!sim_powered);
+
+ /* 6. Diagnostic string formatting on stock firmware mismatch */
+ sim_mode = MODE_STOCK; sim_powered = true;
+ assert(!pyb_fw_present(&spec, diag, sizeof(diag)));
+ assert(strcmp(diag, "sy=C3 q=00 st=255 id=TI      ") == 0);
 
  puts("PASS test_flash");
  return 0;

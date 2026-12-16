@@ -1,16 +1,42 @@
 #include "pybridge_flash.h"
 #include "pybridge.h"
 #include "pybridge_ll.h"
-#include <stdio.h>
 #include <string.h>
 
-static uint8_t g_inq[64];
-static uint8_t g_status[32];
-static uint8_t g_sec[PYB_UF2_BLOCK_SIZE];
+static void diag_put(char* diag, size_t cap, size_t* pos, char c) {
+ if (!diag || !cap) return;
+ if (*pos + 1 < cap) {
+  diag[(*pos)++] = c;
+  diag[*pos] = '\0';
+ }
+}
+
+static void diag_puts(char* diag, size_t cap, size_t* pos, const char* s) {
+ if (!diag || !cap || !s) return;
+ while (*s) diag_put(diag, cap, pos, *s++);
+}
+
+static void diag_hex8(char* diag, size_t cap, size_t* pos, uint8_t v) {
+ static const char hex[] = "0123456789ABCDEF";
+ diag_put(diag, cap, pos, hex[v >> 4]);
+ diag_put(diag, cap, pos, hex[v & 0x0Fu]);
+}
+
+static void diag_u16(char* diag, size_t cap, size_t* pos, unsigned v) {
+ char tmp[6];
+ unsigned n = 0;
+ do {
+  tmp[n++] = (char)('0' + (v % 10u));
+  v /= 10u;
+ } while (v && n < sizeof(tmp));
+ while (n--) diag_put(diag, cap, pos, tmp[n]);
+}
 
 static void set_diag(char* diag, size_t cap, const char* msg) {
  if (!diag || !cap) return;
- snprintf(diag, cap, "%s", msg ? msg : "");
+ diag[0] = '\0';
+ size_t pos = 0;
+ diag_puts(diag, cap, &pos, msg);
 }
 
 static void step_cb(void (*on_step)(const char*), const char* msg) {
@@ -60,25 +86,27 @@ bool pyb_uf2_validate(const uint8_t* uf2, size_t len, uint32_t expected_crc32) {
 }
 
 bool pyb_fw_present(const pyb_fw_spec_t* spec, char* diag, size_t diag_cap) {
+ uint8_t inq[64];
+ uint8_t status[32];
  uint8_t sy = pyb_sync();
  uint8_t q = 0xFF, st = 0xFF;
  char id[9];
  memset(id, 0, sizeof(id));
- memset(g_inq, 0, sizeof(g_inq));
- memset(g_status, 0, sizeof(g_status));
+ memset(inq, 0, sizeof(inq));
+ memset(status, 0, sizeof(status));
 
  if (sy == PYB_SYNC_APP) {
-  q = pyb_ll_inquiry(0, g_inq);
+  q = pyb_ll_inquiry(0, inq);
   for (unsigned i = 0; i < 8; i++) {
-   uint8_t c = g_inq[8 + i];
+   uint8_t c = inq[8 + i];
    id[i] = (c >= 32 && c < 127) ? (char)c : '.';
   }
-  bool vendor_ok = !spec || !spec->vendor || memcmp(g_inq + 8, spec->vendor, 8) == 0;
+  bool vendor_ok = !spec || !spec->vendor || memcmp(inq + 8, spec->vendor, 8) == 0;
   if (!q && vendor_ok) {
-   st = pyb_status(g_status);
+   st = pyb_status(status);
    bool magic_ok = !spec || !spec->status_magic ||
-                   memcmp(g_status, spec->status_magic, 4) == 0;
-   bool ver_ok = !spec || !spec->status_ver || g_status[4] == spec->status_ver;
+                   memcmp(status, spec->status_magic, 4) == 0;
+   bool ver_ok = !spec || !spec->status_ver || status[4] == spec->status_ver;
    if (!st && magic_ok && ver_ok) {
     set_diag(diag, diag_cap, "");
     return true;
@@ -86,7 +114,16 @@ bool pyb_fw_present(const pyb_fw_spec_t* spec, char* diag, size_t diag_cap) {
   }
  }
  if (diag && diag_cap) {
-  snprintf(diag, diag_cap, "sy=%02X q=%02X st=%u id=%s", sy, q, st, id);
+  diag[0] = '\0';
+  size_t pos = 0;
+  diag_puts(diag, diag_cap, &pos, "sy=");
+  diag_hex8(diag, diag_cap, &pos, sy);
+  diag_puts(diag, diag_cap, &pos, " q=");
+  diag_hex8(diag, diag_cap, &pos, q);
+  diag_puts(diag, diag_cap, &pos, " st=");
+  diag_u16(diag, diag_cap, &pos, st);
+  diag_puts(diag, diag_cap, &pos, " id=");
+  diag_puts(diag, diag_cap, &pos, id);
  }
  return false;
 }
@@ -106,6 +143,7 @@ uint8_t pyb_ensure_firmware(const pyb_fw_spec_t* spec,
                             uint8_t* scratch,
                             char* diag,
                             size_t diag_cap) {
+ uint8_t sec[PYB_UF2_BLOCK_SIZE];
  set_diag(diag, diag_cap, "");
  if (!spec || !spec->uf2_data || !spec->uf2_raw_size) {
   set_diag(diag, diag_cap, "bad fw spec");
@@ -138,20 +176,32 @@ uint8_t pyb_ensure_firmware(const pyb_fw_spec_t* spec,
  step_cb(on_step, "Entering SAMD21 bootloader...");
  uint8_t sy = pyb_enter_bootloader();
  if (sy != PYB_SYNC_BOOT) {
-  if (diag && diag_cap) snprintf(diag, diag_cap, "boot sy=%02X", sy);
+  if (diag && diag_cap) {
+   diag[0] = '\0';
+   size_t pos = 0;
+   diag_puts(diag, diag_cap, &pos, "boot sy=");
+   diag_hex8(diag, diag_cap, &pos, sy);
+  }
   pyb_power_off();
   return PYB_FLASH_ERR_BOOT;
  }
- if (pyb_ll_inquiry(0, g_inq)) {
+ memset(sec, 0, 64);
+ if (pyb_ll_inquiry(0, sec)) {
   set_diag(diag, diag_cap, "boot inq fail");
   pyb_power_off();
   return PYB_FLASH_ERR_BOOT;
  }
 
- memset(g_sec, 0, sizeof(g_sec));
- if (pyb_ll_msc_read(0, 1, 0, PYB_UF2_BLOCK_SIZE, g_sec) ||
-     g_sec[510] != 0x55 || g_sec[511] != 0xAA) {
-  if (diag && diag_cap) snprintf(diag, diag_cap, "mbr %02X%02X", g_sec[510], g_sec[511]);
+ memset(sec, 0, sizeof(sec));
+ if (pyb_ll_msc_read(0, 1, 0, PYB_UF2_BLOCK_SIZE, sec) ||
+     sec[510] != 0x55 || sec[511] != 0xAA) {
+  if (diag && diag_cap) {
+   diag[0] = '\0';
+   size_t pos = 0;
+   diag_puts(diag, diag_cap, &pos, "mbr ");
+   diag_hex8(diag, diag_cap, &pos, sec[510]);
+   diag_hex8(diag, diag_cap, &pos, sec[511]);
+  }
   pyb_power_off();
   return PYB_FLASH_ERR_MBR;
  }
@@ -159,10 +209,15 @@ uint8_t pyb_ensure_firmware(const pyb_fw_spec_t* spec,
  step_cb(on_step, "Installing SAMD21 bridge...");
  size_t blocks = spec->uf2_raw_size / PYB_UF2_BLOCK_SIZE;
  for (size_t i = 0; i < blocks; i++) {
-  memcpy(g_sec, raw_uf2 + i * PYB_UF2_BLOCK_SIZE, PYB_UF2_BLOCK_SIZE);
-  if (pyb_ll_msc_write(0, 1, 0x1000u + (uint32_t)i, PYB_UF2_BLOCK_SIZE, g_sec)) {
+  memcpy(sec, raw_uf2 + i * PYB_UF2_BLOCK_SIZE, PYB_UF2_BLOCK_SIZE);
+  if (pyb_ll_msc_write(0, 1, 0x1000u + (uint32_t)i, PYB_UF2_BLOCK_SIZE, sec)) {
    if (diag && diag_cap) {
-    snprintf(diag, diag_cap, "write blk %u/%u", (unsigned)i, (unsigned)blocks);
+    diag[0] = '\0';
+    size_t pos = 0;
+    diag_puts(diag, diag_cap, &pos, "write blk ");
+    diag_u16(diag, diag_cap, &pos, (unsigned)i);
+    diag_put(diag, diag_cap, &pos, '/');
+    diag_u16(diag, diag_cap, &pos, (unsigned)blocks);
    }
    pyb_power_off();
    return PYB_FLASH_ERR_WRITE;

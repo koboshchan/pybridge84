@@ -2,11 +2,9 @@
 #include "pybridge_ll.h"
 #include <string.h>
 
-static uint8_t  g_cbw[31];
-static uint8_t  g_csw[13];
-static uint8_t  g_msg_buf[PYB_MAX_TRANSFER];
 static uint32_t g_tag = 100;
-static uint8_t  g_ready1, g_ready2;
+static uint8_t  g_ready1;
+static uint8_t  g_ready2;
 
 bool pyb_supported(void) {
  return pyb_ll_supported();
@@ -40,20 +38,22 @@ uint8_t pyb_last_ready2(void) { return g_ready2; }
 
 uint8_t pyb_xfer_cdb(uint8_t op, bool dir_in, const uint8_t cdb_args[9],
                      void* buf, size_t len) {
+ uint8_t cbw[31];
+ uint8_t csw[13];
  if (len > PYB_MAX_TRANSFER || (len && !buf)) return PYB_ERR_ARG;
  if (pyb_ll_sync() != PYB_SYNC_APP) return PYB_ERR_NOT_READY;
 
- memset(g_cbw, 0, sizeof(g_cbw));
- memcpy(g_cbw, "USBC", 4);
- pyb_put32(g_cbw + 4, ++g_tag);
- pyb_put32(g_cbw + 8, (uint32_t)len);
- g_cbw[12] = dir_in ? 0x80u : 0x00u;
- g_cbw[13] = 0;  /* LUN 0 */
- g_cbw[14] = 10; /* CDB length */
- g_cbw[15] = op;
- if (cdb_args) memcpy(g_cbw + 16, cdb_args, 9);
+ memset(cbw, 0, sizeof(cbw));
+ memcpy(cbw, "USBC", 4);
+ pyb_put32(cbw + 4, ++g_tag);
+ pyb_put32(cbw + 8, (uint32_t)len);
+ cbw[12] = dir_in ? 0x80u : 0x00u;
+ cbw[13] = 0;  /* LUN 0 */
+ cbw[14] = 10; /* CDB length */
+ cbw[15] = op;
+ if (cdb_args) memcpy(cbw + 16, cdb_args, 9);
 
- if (pyb_ll_spi_frame(g_cbw, NULL, sizeof(g_cbw)) != 1) return PYB_ERR_CBW;
+ if (pyb_ll_spi_frame(cbw, NULL, sizeof(cbw)) != 1) return PYB_ERR_CBW;
  g_ready1 = pyb_ll_poll_ready();
 
  if (len) {
@@ -65,12 +65,12 @@ uint8_t pyb_xfer_cdb(uint8_t op, bool dir_in, const uint8_t cdb_args[9],
   g_ready2 = g_ready1;
  }
 
- memset(g_csw, 0, sizeof(g_csw));
- if (pyb_ll_spi_frame(NULL, g_csw, sizeof(g_csw)) != 1) return PYB_ERR_CSW;
- if (memcmp(g_csw, "USBS", 4) != 0) return PYB_ERR_CSW_SIG;
- if (pyb_le32(g_csw + 4) != g_tag) return PYB_ERR_CSW_TAG;
- if (g_csw[12] != 0) return PYB_ERR_CSW_FAIL;
- if (pyb_le32(g_csw + 8) != 0) return PYB_ERR_RESIDUE;
+ memset(csw, 0, sizeof(csw));
+ if (pyb_ll_spi_frame(NULL, csw, sizeof(csw)) != 1) return PYB_ERR_CSW;
+ if (memcmp(csw, "USBS", 4) != 0) return PYB_ERR_CSW_SIG;
+ if (pyb_le32(csw + 4) != g_tag) return PYB_ERR_CSW_TAG;
+ if (csw[12] != 0) return PYB_ERR_CSW_FAIL;
+ if (pyb_le32(csw + 8) != 0) return PYB_ERR_RESIDUE;
  return PYB_OK;
 }
 
@@ -120,15 +120,16 @@ uint8_t pyb_send(const void* data, size_t len) {
 }
 
 uint8_t pyb_recv(void* out, size_t cap, uint16_t* got) {
+ uint8_t msg_buf[PYB_MAX_TRANSFER];
  if (got) *got = 0;
  if (!out || !cap) return PYB_ERR_ARG;
  size_t req = cap + 2;
  if (req > PYB_MAX_TRANSFER) req = PYB_MAX_TRANSFER;
- uint8_t err = pyb_xfer(PYB_OP_MSG_RX, true, g_msg_buf, req);
+ uint8_t err = pyb_xfer(PYB_OP_MSG_RX, true, msg_buf, req);
  if (err) return err;
- uint16_t n = pyb_le16(g_msg_buf);
+ uint16_t n = pyb_le16(msg_buf);
  if (n > req - 2) n = (uint16_t)(req - 2);
- if (n) memcpy(out, g_msg_buf + 2, n);
+ if (n) memcpy(out, msg_buf + 2, n);
  if (got) *got = n;
  return PYB_OK;
 }

@@ -47,7 +47,13 @@ static inline uint8_t pyb_ll_msc_write(uint8_t lun, size_t count, uint32_t lba,
                                        size_t bytes, void* buf) {
  return ((pyb_fnmsc_t)0x22298)(lun, (uint24_t)count, lba, (uint24_t)bytes, buf);
 }
-static inline void pyb_ll_delay_ms(unsigned ms) { delay(ms); }
+static inline void pyb_ll_delay_ms(unsigned ms) {
+ uint16_t saved = timer_Control;
+ bool started = (saved & TIMER1_ENABLE) == 0;
+ if (started) timer_Enable(1, TIMER_32K, TIMER_NOINT, TIMER_UP);
+ delay((uint16_t)ms);
+ if (started) timer_Control = saved;
+}
 static inline void pyb_ll_zx0_decompress(void* dst, const void* src) {
  zx0_Decompress(dst, src);
 }

@@ -1,4 +1,7 @@
 build/
+dist/
+tests/ez80_smoke/bin/
+tests/ez80_smoke/obj/
 *.o
 *.bc
 *.d

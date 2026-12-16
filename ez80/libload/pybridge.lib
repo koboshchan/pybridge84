@@ -1,0 +1,22 @@
+	library	PYBRIDGE, 1
+
+	export	pyb_supported
+	export	pyb_configure_spi
+	export	pyb_power_on
+	export	pyb_power_off
+	export	pyb_sync
+	export	pyb_inquiry
+	export	pyb_xfer_cdb
+	export	pyb_xfer
+	export	pyb_last_ready1
+	export	pyb_last_ready2
+	export	pyb_status
+	export	pyb_read_flash
+	export	pyb_enter_bootloader
+	export	pyb_ping
+	export	pyb_send
+	export	pyb_recv
+	export	pyb_crc32
+	export	pyb_uf2_validate
+	export	pyb_fw_present
+	export	pyb_ensure_firmware
